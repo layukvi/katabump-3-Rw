@@ -39,17 +39,17 @@ jobs:
         env:
           THRESHOLD_DAYS: '45'
           EVENT_NAME: ${{ github.event_name }}
-          FORCE_COMMIT: ${{ inputs.force_commit || 'true' }}
-          HAS_PAT: ${{ secrets.KEEPALIVE_PAT != '' && 'true' || 'false' }}
+          FORCE_COMMIT: ${{ github.event.inputs.force_commit || 'true' }}
+          KEEPALIVE_PAT_TOKEN: ${{ secrets.KEEPALIVE_PAT }}
           TARGET_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          if [ "${HAS_PAT}" = "true" ]; then
+          if [ -n "${KEEPALIVE_PAT_TOKEN}" ]; then
             echo "✅ 已检测到 KEEPALIVE_PAT，本次推送将以真实用户身份刷新仓库活跃度。"
           else
             echo "⚠️ 未检测到 Secrets 中的 KEEPALIVE_PAT，当前回退使用默认 GITHUB_TOKEN。"
-            echo "   提示：公有仓库强烈建议配置 KEEPALIVE_PAT，避免机器人提交不重置 60 天休眠计时器。"
+            echo "   提示：公有仓库建议配置 KEEPALIVE_PAT，避免机器人提交不重置 60 天休眠计时器。"
           fi
 
           LAST_COMMIT_TS=$(git log -1 --format=%ct)
@@ -86,7 +86,7 @@ jobs:
           git config user.name "${GITHUB_ACTOR}"
           git config user.email "${GITHUB_ACTOR_ID:-41898282}+${GITHUB_ACTOR}@users.noreply.github.com"
 
-          # 仅精确暂存 keepalive.txt，绝不使用 git add .，防止把续期截图或临时日志泄露到公有库
+          # 仅精确暂存 keepalive.txt，不使用 git add .，防止把续期截图或临时日志泄露到公有库
           git add keepalive.txt
 
           if git diff --cached --quiet; then
@@ -100,12 +100,15 @@ jobs:
           echo "🎉 保活文件 keepalive.txt 已成功提交并推送至 ${TARGET_BRANCH} 分支！"
 
       - name: Auto re-enable inactive workflows (Dual Insurance)
-        if: ${{ secrets.KEEPALIVE_PAT != '' }}
         env:
           GH_TOKEN: ${{ secrets.KEEPALIVE_PAT }}
           REPO: ${{ github.repository }}
         run: |
           set +e
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "⏭️ 未配置 KEEPALIVE_PAT，跳过 API 自动唤醒巡检。"
+            exit 0
+          fi
           echo "🔍 检查仓库内是否存在因休眠或 Fork 被停用的定时工作流..."
           DISABLED_LIST=$(gh api "/repos/${REPO}/actions/workflows" --jq '.workflows[] | select(.state == "disabled_inactivity" or .state == "disabled_fork") | "\(.id)|\(.name)|\(.state)"' 2>/dev/null)
           if [ -z "${DISABLED_LIST}" ]; then
